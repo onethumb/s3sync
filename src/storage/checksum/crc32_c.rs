@@ -1,10 +1,11 @@
 use base64::{Engine as _, engine::general_purpose};
+use crc_fast::{Digest, CrcAlgorithm};
 
 use crate::storage::checksum::Checksum;
 
-#[derive(Default)]
 pub struct ChecksumCRC32c {
-    crc32c_value: Option<u32>,
+    digest: Digest,
+    has_data: bool,
     full_object_checksum: bool,
     total_hash: Vec<u8>,
 }
@@ -13,48 +14,59 @@ const HASH_SIZE_BYTE: usize = 4;
 
 const EMPTY_CRC32C: &str = "AAAAAA==";
 
+impl Default for ChecksumCRC32c {
+    fn default() -> Self {
+        ChecksumCRC32c {
+            digest: Digest::new(CrcAlgorithm::Crc32Iscsi),
+            has_data: false,
+            full_object_checksum: false,
+            total_hash: vec![],
+        }
+    }
+}
+
 impl Checksum for ChecksumCRC32c {
     fn new(full_object_checksum: bool) -> Self {
         ChecksumCRC32c {
-            crc32c_value: None,
+            digest: Digest::new(CrcAlgorithm::Crc32Iscsi),
+            has_data: false,
             full_object_checksum,
             total_hash: vec![],
         }
     }
     fn update(&mut self, data: &[u8]) {
-        self.crc32c_value = if self.crc32c_value.is_none() {
-            Some(crc32c::crc32c(data))
-        } else {
-            Some(crc32c::crc32c_append(self.crc32c_value.unwrap(), data))
-        };
+        self.digest.update(data);
+        self.has_data = true;
     }
 
     fn finalize(&mut self) -> String {
-        if self.crc32c_value.is_none() {
+        if !self.has_data {
             return EMPTY_CRC32C.to_string();
         }
 
-        let digest = self.crc32c_value.unwrap().to_be_bytes();
+        let digest = self.digest.finalize() as u32;
         if !self.full_object_checksum {
-            self.total_hash.append(&mut digest.to_vec());
-            self.crc32c_value = None;
+            self.total_hash.append(&mut digest.to_be_bytes().to_vec());
+            self.digest.reset();
+            self.has_data = false;
         }
 
-        general_purpose::STANDARD.encode(digest)
+        general_purpose::STANDARD.encode(digest.to_be_bytes())
     }
 
     fn finalize_all(&mut self) -> String {
         if self.full_object_checksum {
-            if self.crc32c_value.is_none() {
+            if !self.has_data {
                 return EMPTY_CRC32C.to_string();
             }
 
-            let digest = self.crc32c_value.unwrap().to_be_bytes();
-            return general_purpose::STANDARD.encode(digest);
+            let digest = self.digest.finalize() as u32;
+            return general_purpose::STANDARD.encode(digest.to_be_bytes());
         }
 
-        let digest = crc32c::crc32c(self.total_hash.to_vec().as_slice());
-        self.crc32c_value = None;
+        let mut hasher = Digest::new(CrcAlgorithm::Crc32Iscsi);
+        hasher.update(self.total_hash.as_slice());
+        let digest = hasher.finalize() as u32;
         format!(
             "{}-{}",
             general_purpose::STANDARD.encode(digest.to_be_bytes().as_slice()),

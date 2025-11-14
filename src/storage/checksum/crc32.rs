@@ -1,9 +1,10 @@
 use base64::{Engine as _, engine::general_purpose};
+use crc_fast::{Digest, CrcAlgorithm};
 
 use crate::storage::checksum::Checksum;
 
 pub struct ChecksumCRC32 {
-    hasher: crc32fast::Hasher,
+    hasher: Digest,
     full_object_checksum: bool,
     total_hash: Vec<u8>,
 }
@@ -13,7 +14,7 @@ const HASH_SIZE_BYTE: usize = 4;
 impl Default for ChecksumCRC32 {
     fn default() -> Self {
         ChecksumCRC32 {
-            hasher: crc32fast::Hasher::new(),
+            hasher: Digest::new(CrcAlgorithm::Crc32IsoHdlc),
             full_object_checksum: false,
             total_hash: vec![],
         }
@@ -23,17 +24,17 @@ impl Default for ChecksumCRC32 {
 impl Checksum for ChecksumCRC32 {
     fn new(full_object_checksum: bool) -> Self {
         ChecksumCRC32 {
-            hasher: crc32fast::Hasher::new(),
+            hasher: Digest::new(CrcAlgorithm::Crc32IsoHdlc),
             full_object_checksum,
             total_hash: vec![],
         }
     }
     fn update(&mut self, data: &[u8]) {
-        self.hasher.update(data.as_ref());
+        self.hasher.update(data);
     }
 
     fn finalize(&mut self) -> String {
-        let digest = self.hasher.clone().finalize();
+        let digest = self.hasher.finalize() as u32;
         if !self.full_object_checksum {
             self.total_hash.append(&mut digest.to_be_bytes().to_vec());
             self.hasher.reset();
@@ -43,14 +44,13 @@ impl Checksum for ChecksumCRC32 {
 
     fn finalize_all(&mut self) -> String {
         if self.full_object_checksum {
-            let digest = self.hasher.clone().finalize();
+            let digest = self.hasher.finalize() as u32;
             return general_purpose::STANDARD.encode(digest.to_be_bytes().as_slice());
         }
 
-        self.hasher.reset();
-        self.hasher.update(self.total_hash.to_vec().as_slice());
-        let digest = self.hasher.clone().finalize();
-        self.hasher.reset();
+        let mut hasher = Digest::new(CrcAlgorithm::Crc32IsoHdlc);
+        hasher.update(self.total_hash.as_slice());
+        let digest = hasher.finalize() as u32;
         format!(
             "{}-{}",
             general_purpose::STANDARD.encode(digest.to_be_bytes().as_slice()),
